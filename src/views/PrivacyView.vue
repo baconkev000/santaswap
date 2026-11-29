@@ -107,7 +107,7 @@ import { RouterLink } from 'vue-router'
           <p>
             <strong>How phone numbers are collected.</strong> An organizer may
             enter participant names and phone numbers when creating or editing an
-            exchange, including by selecting contacts on a supported device.
+            exchange.
           </p>
           <p>
             <strong>How participants view assignments.</strong> Organizers may
