@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { pickContacts, shouldOfferContactPicker } from '@/utils/contacts'
+import {
+  canPickContacts,
+  importContactsFromFiles,
+  pickContactsNative,
+  shouldOfferContactPicker,
+} from '@/utils/contacts'
 import type { ParticipantInput } from '@/utils/exchangeRules'
 
 const props = withDefaults(
@@ -32,13 +37,22 @@ const emit = defineEmits<{
 const name = ref(props.initial.name)
 const phoneNumber = ref(props.initial.phoneNumber)
 const offerContacts = ref(false)
+const nativePicker = ref(false)
 const picking = ref(false)
 const pickError = ref('')
+const fileInput = ref<HTMLInputElement | null>(null)
 
 const showContactsButton = computed(() => offerContacts.value && !props.cancellable)
 
+const contactsHint = computed(() =>
+  nativePicker.value
+    ? 'Pick people from your contacts. SantaSwap only gets the ones you choose.'
+    : 'Safari, Firefox, and some phones can’t open the full contacts list in a browser. Share a contact as a .vcf card (Contacts → Share Contact → Save to Files), then choose it here.',
+)
+
 onMounted(() => {
   offerContacts.value = shouldOfferContactPicker()
+  nativePicker.value = canPickContacts()
 })
 
 function reset() {
@@ -47,18 +61,52 @@ function reset() {
   pickError.value = ''
 }
 
+function applyContacts(contacts: ParticipantInput[]) {
+  emit('contacts', contacts)
+  reset()
+}
+
 async function addFromContacts() {
   pickError.value = ''
   picking.value = true
   try {
-    const result = await pickContacts(props.allowMultipleContacts)
+    if (canPickContacts()) {
+      const result = await pickContactsNative(props.allowMultipleContacts)
+      if (result.status === 'cancelled') return
+      if (result.status === 'unavailable') {
+        // Fall through to contact-card import so Safari / Firefox still work.
+        pickError.value = ''
+        fileInput.value?.click()
+        return
+      }
+      applyContacts(result.contacts)
+      return
+    }
+
+    fileInput.value?.click()
+  } finally {
+    picking.value = false
+  }
+}
+
+async function onContactFilesSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = input.files
+  input.value = ''
+  if (!files?.length) return
+
+  picking.value = true
+  pickError.value = ''
+  try {
+    const result = await importContactsFromFiles(files)
     if (result.status === 'cancelled') return
     if (result.status === 'unavailable') {
       pickError.value = result.message
       return
     }
-    emit('contacts', result.contacts)
-    reset()
+    applyContacts(result.contacts)
+  } catch {
+    pickError.value = 'Couldn’t read that contact file. Try a .vcf contact card, or add them manually.'
   } finally {
     picking.value = false
   }
@@ -78,9 +126,17 @@ defineExpose({ reset })
       >
         {{ picking ? 'Opening contacts…' : 'Add from contacts' }}
       </button>
-      <p class="field__hint">
-        On your phone, pick people from your contacts. SantaSwap only gets the ones you choose.
-      </p>
+      <input
+        ref="fileInput"
+        class="sr-only"
+        type="file"
+        accept=".vcf,.vcard,text/vcard,text/x-vcard,.csv,text/csv"
+        :multiple="allowMultipleContacts"
+        tabindex="-1"
+        aria-hidden="true"
+        @change="onContactFilesSelected"
+      />
+      <p class="field__hint">{{ contactsHint }}</p>
       <p class="muted" style="margin: 0">Or enter someone manually:</p>
     </div>
 
