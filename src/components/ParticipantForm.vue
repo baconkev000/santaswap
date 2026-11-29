@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { canPickContacts, pickContacts } from '@/utils/contacts'
+import { computed, onMounted, ref } from 'vue'
+import { pickContacts, shouldOfferContactPicker } from '@/utils/contacts'
 import type { ParticipantInput } from '@/utils/exchangeRules'
 
 const props = withDefaults(
@@ -31,12 +31,14 @@ const emit = defineEmits<{
 
 const name = ref(props.initial.name)
 const phoneNumber = ref(props.initial.phoneNumber)
-const contactsSupported = ref(false)
+const offerContacts = ref(false)
 const picking = ref(false)
 const pickError = ref('')
 
+const showContactsButton = computed(() => offerContacts.value && !props.cancellable)
+
 onMounted(() => {
-  contactsSupported.value = canPickContacts()
+  offerContacts.value = shouldOfferContactPicker()
 })
 
 function reset() {
@@ -67,6 +69,21 @@ defineExpose({ reset })
 
 <template>
   <form class="stack" novalidate @submit.prevent="emit('submit', { name, phoneNumber })">
+    <div v-if="showContactsButton" class="stack" style="gap: 0.5rem">
+      <button
+        class="btn btn--secondary btn--block"
+        type="button"
+        :disabled="busy || picking"
+        @click="addFromContacts"
+      >
+        {{ picking ? 'Opening contacts…' : 'Add from contacts' }}
+      </button>
+      <p class="field__hint">
+        On your phone, pick people from your contacts. SantaSwap only gets the ones you choose.
+      </p>
+      <p class="muted" style="margin: 0">Or enter someone manually:</p>
+    </div>
+
     <div class="field-grid field-grid--2">
       <div class="field">
         <label :for="`${idPrefix}-name`">Name</label>
@@ -87,15 +104,6 @@ defineExpose({ reset })
     </div>
     <p v-if="error || pickError" class="alert alert--error" role="alert">{{ error || pickError }}</p>
     <div class="row">
-      <button
-        v-if="contactsSupported"
-        class="btn btn--secondary btn--small"
-        type="button"
-        :disabled="busy || picking"
-        @click="addFromContacts"
-      >
-        {{ picking ? 'Opening contacts…' : 'Pick from contacts' }}
-      </button>
       <button class="btn btn--secondary btn--small" type="submit" :disabled="busy || picking">
         {{ submitLabel }}
       </button>
@@ -103,8 +111,5 @@ defineExpose({ reset })
         Cancel
       </button>
     </div>
-    <p v-if="contactsSupported" class="field__hint">
-      On supported phones, pick your holiday crew from contacts. SantaSwap only gets the ones you choose.
-    </p>
   </form>
 </template>
