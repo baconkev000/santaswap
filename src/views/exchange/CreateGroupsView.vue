@@ -1,18 +1,21 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
+import DrawConstraintModal, { type DrawConstraintChoice } from '@/components/DrawConstraintModal.vue'
 import ExchangeStepNav from '@/components/ExchangeStepNav.vue'
 import MatchGroupsEditor from '@/components/MatchGroupsEditor.vue'
 import { useCreateExchangeDraft } from '@/composables/useCreateExchangeDraft'
-import { createExchange } from '@/services/exchanges'
+import { checkDrawFeasibility, createExchange, updateMatchSettings } from '@/services/exchanges'
 import { parseDetailsDraft } from '@/utils/exchangeForm'
 
 const router = useRouter()
-const { details, participants, matchGroups, allowDoubleGifts, save, clear } = useCreateExchangeDraft()
+const { details, participants, matchGroups, save, clear } = useCreateExchangeDraft()
 const error = ref('')
 const saving = ref(false)
+const constraintOpen = ref(false)
+const createdExchangeId = ref<string | null>(null)
 
-watch([matchGroups, allowDoubleGifts], () => save(), { deep: true })
+watch(matchGroups, () => save(), { deep: true })
 
 onMounted(() => {
   if (!parseDetailsDraft(details.value).ok) {
@@ -24,7 +27,7 @@ onMounted(() => {
   }
 })
 
-async function submit() {
+async function createAndContinue() {
   error.value = ''
   const parsed = parseDetailsDraft(details.value)
   if (!parsed.ok) {
@@ -35,6 +38,7 @@ async function submit() {
     void router.replace('/exchanges/new/participants')
     return
   }
+
   saving.value = true
   try {
     const id = await createExchange({
@@ -44,17 +48,56 @@ async function submit() {
         name,
         phoneNumber,
       })),
-      // Any saved group always blocks within-group matching.
       preventWithinGroupMatches: matchGroups.value.length > 0,
-      allowDoubleGifts: matchGroups.value.length > 0 ? allowDoubleGifts.value : false,
+      allowDoubleGifts: false,
       matchGroups: matchGroups.value.map(({ name, participantIds }) => ({ name, participantIds })),
     })
+    createdExchangeId.value = id
     clear()
+
+    const feasibility = await checkDrawFeasibility(id)
+    if (feasibility.needsChoice) {
+      constraintOpen.value = true
+      return
+    }
+
     await router.replace(`/exchanges/${id}/draw`)
   } catch (e) {
     error.value = e instanceof Error ? e.message : "Couldn't create your exchange."
   } finally {
     saving.value = false
+  }
+}
+
+async function chooseConstraint(choice: DrawConstraintChoice) {
+  if (!createdExchangeId.value) return
+  saving.value = true
+  error.value = ''
+  try {
+    if (choice === 'double_gifts') {
+      await updateMatchSettings(createdExchangeId.value, {
+        preventWithinGroupMatches: true,
+        allowDoubleGifts: true,
+      })
+    } else {
+      await updateMatchSettings(createdExchangeId.value, {
+        preventWithinGroupMatches: false,
+        allowDoubleGifts: false,
+      })
+    }
+    constraintOpen.value = false
+    await router.replace(`/exchanges/${createdExchangeId.value}/draw`)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : "Couldn't save that choice."
+  } finally {
+    saving.value = false
+  }
+}
+
+function cancelConstraint() {
+  constraintOpen.value = false
+  if (createdExchangeId.value) {
+    void router.replace(`/exchanges/${createdExchangeId.value}/groups`)
   }
 }
 </script>
@@ -66,8 +109,8 @@ async function submit() {
       <div>
         <h1>Keep it fair</h1>
         <p>
-          Optional: put households or teammates in a group so they never draw each other, then save
-          and let the digital elves draw.
+          Optional: put households or teammates in a group so they never draw each other, then
+          continue to the draw.
         </p>
       </div>
     </div>
@@ -86,20 +129,22 @@ async function submit() {
         </p>
       </div>
 
-      <MatchGroupsEditor
-        v-model="matchGroups"
-        v-model:allow-double-gifts="allowDoubleGifts"
-        :participants="participants"
-        :busy="saving"
-      />
+      <MatchGroupsEditor v-model="matchGroups" :participants="participants" :busy="saving" />
 
       <p v-if="error" class="alert alert--error" role="alert">{{ error }}</p>
       <div class="row">
         <RouterLink class="btn btn--ghost" to="/exchanges/new/participants">Back</RouterLink>
-        <button class="btn" type="button" :disabled="saving" @click="submit">
-          {{ saving ? 'Creating…' : 'Create exchange & draw' }}
+        <button class="btn" type="button" :disabled="saving" @click="createAndContinue">
+          {{ saving ? 'Saving…' : 'Next: draw names' }}
         </button>
       </div>
     </section>
+
+    <DrawConstraintModal
+      :open="constraintOpen"
+      :busy="saving"
+      @choose="chooseConstraint"
+      @cancel="cancelConstraint"
+    />
   </div>
 </template>

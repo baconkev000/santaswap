@@ -127,6 +127,23 @@ export async function saveMatchGroups(
   }
 }
 
+export type DrawFeasibility = {
+  feasible: boolean
+  needsChoice: boolean
+  reason?: string
+}
+
+export async function checkDrawFeasibility(id: string): Promise<DrawFeasibility> {
+  try {
+    return await api<DrawFeasibility>(`/api/exchanges/${id}/draw-feasibility`, {
+      method: 'POST',
+      body: {},
+    })
+  } catch (error) {
+    fail(error, "Couldn't check the draw. Please try again.")
+  }
+}
+
 export async function addParticipant(groupId: string, input: ParticipantInput): Promise<void> {
   try {
     await api(`/api/exchanges/${groupId}/participants`, { body: input })

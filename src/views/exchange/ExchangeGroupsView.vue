@@ -1,25 +1,30 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
+import DrawConstraintModal, { type DrawConstraintChoice } from '@/components/DrawConstraintModal.vue'
 import ExchangeStepNav from '@/components/ExchangeStepNav.vue'
 import MatchGroupsEditor, { type MatchGroupDraft } from '@/components/MatchGroupsEditor.vue'
 import { useExchangePage } from '@/composables/useExchangePage'
-import { saveMatchGroups, updateMatchSettings } from '@/services/exchanges'
+import {
+  checkDrawFeasibility,
+  saveMatchGroups,
+  updateMatchSettings,
+} from '@/services/exchanges'
 import { formatParticipantCount, formatStatusLabel, isDrawn } from '@/utils/exchangeRules'
 
+const router = useRouter()
 const { exchangeId, exchange, loading, notFound, loadError, load } = useExchangePage()
 
 const matchGroups = ref<MatchGroupDraft[]>([])
-const allowDoubleGifts = ref(false)
 const groupsBusy = ref(false)
 const groupsMessage = ref('')
 const groupsError = ref('')
+const constraintOpen = ref(false)
 
 watch(
   exchange,
   (value) => {
     if (!value) return
-    allowDoubleGifts.value = value.allowDoubleGifts
     matchGroups.value = value.matchGroups.map((group) => ({ ...group }))
   },
   { immediate: true },
@@ -35,26 +40,75 @@ function confirmClearDraw(): boolean {
   )
 }
 
-async function persistGroups() {
-  if (!exchange.value) return
+async function persistGroups(options?: { quiet?: boolean }): Promise<boolean> {
+  if (!exchange.value) return false
   groupsError.value = ''
-  groupsMessage.value = ''
-  if (!confirmClearDraw()) return
+  if (!options?.quiet) groupsMessage.value = ''
+  if (!confirmClearDraw()) return false
 
   groupsBusy.value = true
   try {
-    await updateMatchSettings(exchangeId.value, {
-      preventWithinGroupMatches: matchGroups.value.length > 0,
-      allowDoubleGifts: matchGroups.value.length > 0 ? allowDoubleGifts.value : false,
-    })
-    await saveMatchGroups(
+    const saved = await saveMatchGroups(
       exchangeId.value,
       matchGroups.value.map(({ name, participantIds }) => ({ name, participantIds })),
     )
+    matchGroups.value = saved.map((group) => ({ ...group }))
     await load()
-    groupsMessage.value = 'Groups saved.'
+    if (!options?.quiet) groupsMessage.value = 'Groups saved.'
+    return true
   } catch (e) {
     groupsError.value = e instanceof Error ? e.message : "Couldn't save groups."
+    return false
+  } finally {
+    groupsBusy.value = false
+  }
+}
+
+async function continueToDraw() {
+  groupsError.value = ''
+  groupsMessage.value = ''
+  const saved = await persistGroups({ quiet: true })
+  if (!saved) return
+
+  groupsBusy.value = true
+  try {
+    const feasibility = await checkDrawFeasibility(exchangeId.value)
+    if (feasibility.needsChoice) {
+      constraintOpen.value = true
+      return
+    }
+
+    await updateMatchSettings(exchangeId.value, {
+      preventWithinGroupMatches: matchGroups.value.length > 0,
+      allowDoubleGifts: false,
+    })
+    await router.push(`/exchanges/${exchangeId.value}/draw`)
+  } catch (e) {
+    groupsError.value = e instanceof Error ? e.message : "Couldn't continue to the draw."
+  } finally {
+    groupsBusy.value = false
+  }
+}
+
+async function chooseConstraint(choice: DrawConstraintChoice) {
+  groupsBusy.value = true
+  groupsError.value = ''
+  try {
+    if (choice === 'double_gifts') {
+      await updateMatchSettings(exchangeId.value, {
+        preventWithinGroupMatches: true,
+        allowDoubleGifts: true,
+      })
+    } else {
+      await updateMatchSettings(exchangeId.value, {
+        preventWithinGroupMatches: false,
+        allowDoubleGifts: false,
+      })
+    }
+    constraintOpen.value = false
+    await router.push(`/exchanges/${exchangeId.value}/draw`)
+  } catch (e) {
+    groupsError.value = e instanceof Error ? e.message : "Couldn't save that choice."
   } finally {
     groupsBusy.value = false
   }
@@ -103,17 +157,25 @@ async function persistGroups() {
         <p v-if="groupsError" class="alert alert--error" role="alert">{{ groupsError }}</p>
         <MatchGroupsEditor
           v-model="matchGroups"
-          v-model:allow-double-gifts="allowDoubleGifts"
           :participants="exchange.participants"
           :busy="groupsBusy"
           show-save-button
-          @save="persistGroups"
+          @save="persistGroups()"
         />
         <div class="row">
           <RouterLink class="btn btn--ghost" :to="`/exchanges/${exchangeId}/participants`">Back</RouterLink>
-          <RouterLink class="btn" :to="`/exchanges/${exchangeId}/draw`">Next: draw names</RouterLink>
+          <button class="btn" type="button" :disabled="groupsBusy" @click="continueToDraw">
+            {{ groupsBusy ? 'Saving…' : 'Next: draw names' }}
+          </button>
         </div>
       </section>
+
+      <DrawConstraintModal
+        :open="constraintOpen"
+        :busy="groupsBusy"
+        @choose="chooseConstraint"
+        @cancel="constraintOpen = false"
+      />
     </template>
   </div>
 </template>

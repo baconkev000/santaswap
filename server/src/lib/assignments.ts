@@ -269,10 +269,7 @@ export function generateAssignments(
   }
 
   const ids = [...participantIds];
-  // If any group has 2+ people, always block within-group matches.
-  const enforceGroups =
-    preventSubgroupMatches ||
-    subgroups.some((subgroup) => subgroup.participantIds.length >= 2);
+  const enforceGroups = preventSubgroupMatches;
   const membership = buildMembership(subgroups);
   const validRecipients = buildValidRecipients(ids, membership, enforceGroups);
 
@@ -326,4 +323,20 @@ export function generateAssignments(
       ? "SantaSwap couldn't create a valid exchange with these subgroup rules."
       : "Could not generate a valid Secret Santa assignment.",
   };
+}
+
+/** True when a perfect one-to-one draw works with within-group matches blocked. */
+export function isPerfectGroupDrawFeasible(
+  participantIds: string[],
+  subgroups: Subgroup[],
+): boolean {
+  if (participantIds.length < 2) return false;
+  const hasRestrictiveGroups = subgroups.some(
+    (subgroup) => subgroup.participantIds.length >= 2,
+  );
+  if (!hasRestrictiveGroups) {
+    return generateAssignments(participantIds, [], false, false).ok;
+  }
+  const result = generateAssignments(participantIds, subgroups, true, false);
+  return result.ok;
 }

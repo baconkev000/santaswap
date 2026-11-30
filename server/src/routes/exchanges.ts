@@ -1,7 +1,11 @@
 import { Router } from 'express'
 import type pg from 'pg'
 import { requireAuth } from '../auth.js'
-import { generateAssignments, type Subgroup } from '../lib/assignments.js'
+import {
+  generateAssignments,
+  isPerfectGroupDrawFeasible,
+  type Subgroup,
+} from '../lib/assignments.js'
 import { normalizePhone, toE164 } from '../lib/phone.js'
 import { pool, query } from '../db.js'
 import { jsonError, jsonOk } from '../http.js'
@@ -102,15 +106,31 @@ async function replaceMatchGroups(
       [exchangeId, group.name],
     )
     const subgroupId = inserted.rows[0]!.id
-    if (group.participantIds.length) {
-      await client.query(
+    for (const participantId of group.participantIds) {
+      const updated = await client.query(
         `update participants
          set subgroup_id = $1
-         where group_id = $2 and id = any($3::uuid[])`,
-        [subgroupId, exchangeId, group.participantIds],
+         where group_id = $2 and id = $3`,
+        [subgroupId, exchangeId, participantId],
       )
+      if (!updated.rowCount) {
+        throw Object.assign(new Error('invalid_participant'), { code: 'invalid_participant' })
+      }
     }
   }
+}
+
+function subgroupsFromParticipants(
+  rows: Array<{ id: string; subgroup_id: string | null }>,
+): Subgroup[] {
+  const subgroupMembers = new Map<string, string[]>()
+  for (const row of rows) {
+    if (!row.subgroup_id) continue
+    const members = subgroupMembers.get(row.subgroup_id) ?? []
+    members.push(row.id)
+    subgroupMembers.set(row.subgroup_id, members)
+  }
+  return [...subgroupMembers].map(([id, participantIds]) => ({ id, participantIds }))
 }
 
 async function clearDrawAndSyncStatus(client: pg.PoolClient, exchangeId: string) {
@@ -463,11 +483,15 @@ exchangesRouter.put('/:id/match-groups', async (req, res) => {
 
     await client.query('begin')
     await replaceMatchGroups(client, req.params.id!, parsedGroups, allowed)
-    // Saving groups always turns on within-group blocking; clearing groups turns it off.
-    await client.query(`update groups set prevent_subgroup_matches = $2 where id = $1`, [
-      req.params.id,
-      parsedGroups.length > 0,
-    ])
+    // Saving groups turns on within-group blocking. Escape-hatch choices are set later
+    // via the pre-draw modal (double gifts or allow within-group matches).
+    await client.query(
+      `update groups
+       set prevent_subgroup_matches = $2,
+           allow_double_gifts = false
+       where id = $1`,
+      [req.params.id, parsedGroups.length > 0],
+    )
     await clearDrawAndSyncStatus(client, req.params.id!)
     await client.query('commit')
     return jsonOk(res, { ok: true, matchGroups: await loadMatchGroups(req.params.id!) })
@@ -600,6 +624,58 @@ exchangesRouter.delete('/:id/participants/:participantId', async (req, res) => {
   }
 })
 
+exchangesRouter.post('/:id/draw-feasibility', async (req, res) => {
+  try {
+    const group = await query<{
+      id: string
+      organizer_participates: boolean
+    }>(
+      `select id, organizer_participates from groups where id = $1 and organizer_id = $2`,
+      [req.params.id, req.user!.id],
+    )
+    const row = group.rows[0]
+    if (!row) return jsonError(res, 'not_found', 'Exchange not found.', 404)
+
+    const participants = await query<{
+      id: string
+      subgroup_id: string | null
+      is_organizer: boolean
+    }>(`select id, subgroup_id, is_organizer from participants where group_id = $1`, [row.id])
+
+    const poolRows = participants.rows.filter(
+      (p) => row.organizer_participates || !p.is_organizer,
+    )
+    if (poolRows.length < 2) {
+      return jsonOk(res, {
+        feasible: false,
+        needsChoice: false,
+        reason: 'You need at least 2 participants in the exchange.',
+      })
+    }
+
+    const subgroups = subgroupsFromParticipants(poolRows)
+    const hasRestrictiveGroups = subgroups.some((subgroup) => subgroup.participantIds.length >= 2)
+    if (!hasRestrictiveGroups) {
+      return jsonOk(res, { feasible: true, needsChoice: false })
+    }
+
+    const feasible = isPerfectGroupDrawFeasible(
+      poolRows.map((p) => p.id),
+      subgroups,
+    )
+    return jsonOk(res, {
+      feasible,
+      needsChoice: !feasible,
+      reason: feasible
+        ? undefined
+        : 'These groups are too tight for a perfect one-to-one draw. Choose how you want to handle it before drawing names.',
+    })
+  } catch (error) {
+    console.error('[exchanges draw-feasibility]', error)
+    return jsonError(res, 'server_error', "Couldn't check the draw. Please try again.", 500)
+  }
+})
+
 exchangesRouter.post('/:id/draw', async (req, res) => {
   const client = await pool.connect()
   try {
@@ -646,33 +722,14 @@ exchangesRouter.post('/:id/draw', async (req, res) => {
       )
     }
 
-    const subgroupMembers = new Map<string, string[]>()
-    for (const p of poolRows) {
-      if (!p.subgroup_id) continue
-      const members = subgroupMembers.get(p.subgroup_id) ?? []
-      members.push(p.id)
-      subgroupMembers.set(p.subgroup_id, members)
-    }
-    const subgroups: Subgroup[] = [...subgroupMembers].map(([id, participantIds]) => ({
-      id,
-      participantIds,
-    }))
+    const subgroups = subgroupsFromParticipants(poolRows)
 
-    // Groups always mean "don't match within the same group." Enforce that whenever
-    // any group has 2+ people in the draw, even if the stored flag was left off.
-    const hasRestrictiveGroups = subgroups.some((subgroup) => subgroup.participantIds.length >= 2)
-    const preventSubgroupMatches = Boolean(group.prevent_subgroup_matches) || hasRestrictiveGroups
-    if (hasRestrictiveGroups && !group.prevent_subgroup_matches) {
-      await client.query(`update groups set prevent_subgroup_matches = true where id = $1`, [
-        group.id,
-      ])
-    }
-
+    // Use the organizer's saved choice: block within-group matches and/or allow double gifts.
     const result = generateAssignments(
       poolRows.map((p) => p.id),
       subgroups,
-      preventSubgroupMatches,
-      group.allow_double_gifts,
+      Boolean(group.prevent_subgroup_matches),
+      Boolean(group.allow_double_gifts),
     )
     if (!result.ok) return jsonError(res, result.code, result.error, 422)
 

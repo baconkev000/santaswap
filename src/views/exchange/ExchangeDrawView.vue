@@ -1,9 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
+import DrawConstraintModal, { type DrawConstraintChoice } from '@/components/DrawConstraintModal.vue'
 import ExchangeStepNav from '@/components/ExchangeStepNav.vue'
 import { useExchangePage } from '@/composables/useExchangePage'
-import { drawExchange } from '@/services/exchanges'
+import {
+  checkDrawFeasibility,
+  drawExchange,
+  updateMatchSettings,
+} from '@/services/exchanges'
 import { formatParticipantCount, formatStatusLabel, isDrawn } from '@/utils/exchangeRules'
 
 const router = useRouter()
@@ -12,9 +17,19 @@ const { exchangeId, exchange, loading, notFound, loadError, load } = useExchange
 const drawing = ref(false)
 const drawError = ref('')
 const drawMessage = ref('')
+const constraintOpen = ref(false)
 
 const drawn = computed(() => (exchange.value ? isDrawn(exchange.value.status) : false))
 const canDraw = computed(() => (exchange.value?.participants.length ?? 0) >= 2)
+
+async function runDraw() {
+  const result = await drawExchange(exchangeId.value)
+  await load()
+  drawMessage.value = result.usedDoubleGifts
+    ? 'The elves used double gifts so everyone can still play.'
+    : 'Names drawn! Next up: send that festive invite.'
+  await router.push(`/exchanges/${exchangeId.value}/invite`)
+}
 
 async function handleDraw() {
   drawError.value = ''
@@ -26,16 +41,50 @@ async function handleDraw() {
   ) {
     return
   }
+
   drawing.value = true
   try {
-    const result = await drawExchange(exchangeId.value)
-    await load()
-      drawMessage.value = result.usedDoubleGifts
-      ? 'The elves used double gifts so everyone can still play.'
-      : 'Names drawn! Next up: send that festive invite.'
-    await router.push(`/exchanges/${exchangeId.value}/invite`)
+    const needsDecision =
+      exchange.value.matchGroups.length > 0 &&
+      exchange.value.preventWithinGroupMatches &&
+      !exchange.value.allowDoubleGifts
+
+    if (needsDecision) {
+      const feasibility = await checkDrawFeasibility(exchangeId.value)
+      if (feasibility.needsChoice) {
+        constraintOpen.value = true
+        return
+      }
+    }
+
+    await runDraw()
   } catch (e) {
     drawError.value = e instanceof Error ? e.message : "Couldn't draw names."
+  } finally {
+    drawing.value = false
+  }
+}
+
+async function chooseConstraint(choice: DrawConstraintChoice) {
+  drawing.value = true
+  drawError.value = ''
+  try {
+    if (choice === 'double_gifts') {
+      await updateMatchSettings(exchangeId.value, {
+        preventWithinGroupMatches: true,
+        allowDoubleGifts: true,
+      })
+    } else {
+      await updateMatchSettings(exchangeId.value, {
+        preventWithinGroupMatches: false,
+        allowDoubleGifts: false,
+      })
+    }
+    await load()
+    constraintOpen.value = false
+    await runDraw()
+  } catch (e) {
+    drawError.value = e instanceof Error ? e.message : "Couldn't save that choice."
   } finally {
     drawing.value = false
   }
@@ -84,6 +133,12 @@ async function handleDraw() {
             Gift list ready? Let the digital elves draw the names and match gifters with recipients.
           </p>
           <p v-else class="muted">Add at least 2 people before the elves can draw.</p>
+          <p v-if="exchange.allowDoubleGifts" class="muted">
+            Double gifts are allowed for this draw.
+          </p>
+          <p v-else-if="exchange.matchGroups.length && !exchange.preventWithinGroupMatches" class="muted">
+            Within-group matches are allowed for this draw.
+          </p>
         </div>
         <p v-if="drawMessage" class="alert alert--success" role="status">{{ drawMessage }}</p>
         <p v-if="drawError" class="alert alert--error" role="alert">{{ drawError }}</p>
@@ -103,6 +158,13 @@ async function handleDraw() {
           </RouterLink>
         </div>
       </section>
+
+      <DrawConstraintModal
+        :open="constraintOpen"
+        :busy="drawing"
+        @choose="chooseConstraint"
+        @cancel="constraintOpen = false"
+      />
     </template>
   </div>
 </template>

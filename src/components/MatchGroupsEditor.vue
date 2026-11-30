@@ -11,7 +11,6 @@ const props = withDefaults(
   defineProps<{
     participants: Array<{ id: string; name: string }>
     modelValue: MatchGroupDraft[]
-    allowDoubleGifts: boolean
     busy?: boolean
     showSaveButton?: boolean
   }>(),
@@ -20,7 +19,6 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'update:modelValue': [MatchGroupDraft[]]
-  'update:allowDoubleGifts': [boolean]
   save: []
 }>()
 
@@ -119,24 +117,9 @@ function removeGroup(id: string) {
 <template>
   <div class="stack">
     <p class="muted" style="margin: 0">
-      People in the same group will <strong>never</strong> be assigned to each other.
+      People in the same group will <strong>never</strong> be assigned to each other — unless a later
+      warning asks you to loosen that rule so everyone can still play.
     </p>
-
-    <label v-if="modelValue.length" class="check-row">
-      <input
-        type="checkbox"
-        :checked="allowDoubleGifts"
-        :disabled="busy"
-        @change="emit('update:allowDoubleGifts', ($event.target as HTMLInputElement).checked)"
-      />
-      <span>
-        <strong>Allow double gifts if needed</strong>
-        <span class="muted check-row__hint">
-          If a perfect one-to-one draw isn’t possible, some people may give or receive two gifts so
-          everyone can still play.
-        </span>
-      </span>
-    </label>
 
     <div v-if="modelValue.length" class="match-group-list">
       <article v-for="group in modelValue" :key="group.id" class="match-group-card">

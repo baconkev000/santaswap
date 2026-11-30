@@ -111,9 +111,12 @@ watch(
         <ul class="meta-list">
           <li>Date: {{ exchange.exchangeDate || 'No date set' }}</li>
           <li>Budget: {{ budget ?? 'No budget set' }}</li>
-          <li v-if="exchange.matchGroups.length">
+          <li v-if="exchange.matchGroups.length && exchange.preventWithinGroupMatches">
             Groups: people aren’t matched within the same group
             <template v-if="exchange.allowDoubleGifts"> (double gifts allowed)</template>
+          </li>
+          <li v-else-if="exchange.matchGroups.length">
+            Groups saved; within-group matches are allowed for this draw
           </li>
         </ul>
         <div v-if="drawn" class="invite-box" style="margin-top: 0.5rem">
