@@ -363,6 +363,11 @@ exchangesRouter.post('/', async (req, res) => {
     }
 
     await replaceMatchGroups(client, groupId, finalGroups, new Set(idMap.values()))
+    if (finalGroups.length > 0) {
+      await client.query(`update groups set prevent_subgroup_matches = true where id = $1`, [
+        groupId,
+      ])
+    }
     await client.query('commit')
     return jsonOk(res, { id: groupId }, 201)
   } catch (error: unknown) {
@@ -458,6 +463,11 @@ exchangesRouter.put('/:id/match-groups', async (req, res) => {
 
     await client.query('begin')
     await replaceMatchGroups(client, req.params.id!, parsedGroups, allowed)
+    // Saving groups always turns on within-group blocking; clearing groups turns it off.
+    await client.query(`update groups set prevent_subgroup_matches = $2 where id = $1`, [
+      req.params.id,
+      parsedGroups.length > 0,
+    ])
     await clearDrawAndSyncStatus(client, req.params.id!)
     await client.query('commit')
     return jsonOk(res, { ok: true, matchGroups: await loadMatchGroups(req.params.id!) })
@@ -648,10 +658,20 @@ exchangesRouter.post('/:id/draw', async (req, res) => {
       participantIds,
     }))
 
+    // Groups always mean "don't match within the same group." Enforce that whenever
+    // any group has 2+ people in the draw, even if the stored flag was left off.
+    const hasRestrictiveGroups = subgroups.some((subgroup) => subgroup.participantIds.length >= 2)
+    const preventSubgroupMatches = Boolean(group.prevent_subgroup_matches) || hasRestrictiveGroups
+    if (hasRestrictiveGroups && !group.prevent_subgroup_matches) {
+      await client.query(`update groups set prevent_subgroup_matches = true where id = $1`, [
+        group.id,
+      ])
+    }
+
     const result = generateAssignments(
       poolRows.map((p) => p.id),
       subgroups,
-      group.prevent_subgroup_matches,
+      preventSubgroupMatches,
       group.allow_double_gifts,
     )
     if (!result.ok) return jsonError(res, result.code, result.error, 422)

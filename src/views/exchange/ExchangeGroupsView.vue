@@ -10,7 +10,6 @@ import { formatParticipantCount, formatStatusLabel, isDrawn } from '@/utils/exch
 const { exchangeId, exchange, loading, notFound, loadError, load } = useExchangePage()
 
 const matchGroups = ref<MatchGroupDraft[]>([])
-const preventWithinGroupMatches = ref(false)
 const allowDoubleGifts = ref(false)
 const groupsBusy = ref(false)
 const groupsMessage = ref('')
@@ -20,7 +19,6 @@ watch(
   exchange,
   (value) => {
     if (!value) return
-    preventWithinGroupMatches.value = value.preventWithinGroupMatches
     allowDoubleGifts.value = value.allowDoubleGifts
     matchGroups.value = value.matchGroups.map((group) => ({ ...group }))
   },
@@ -41,23 +39,17 @@ async function persistGroups() {
   if (!exchange.value) return
   groupsError.value = ''
   groupsMessage.value = ''
-  if (preventWithinGroupMatches.value && matchGroups.value.length === 0) {
-    groupsError.value = 'Add at least one group, or turn off the group matching rule.'
-    return
-  }
   if (!confirmClearDraw()) return
 
   groupsBusy.value = true
   try {
     await updateMatchSettings(exchangeId.value, {
-      preventWithinGroupMatches: preventWithinGroupMatches.value,
-      allowDoubleGifts: allowDoubleGifts.value,
+      preventWithinGroupMatches: matchGroups.value.length > 0,
+      allowDoubleGifts: matchGroups.value.length > 0 ? allowDoubleGifts.value : false,
     })
     await saveMatchGroups(
       exchangeId.value,
-      preventWithinGroupMatches.value
-        ? matchGroups.value.map(({ name, participantIds }) => ({ name, participantIds }))
-        : [],
+      matchGroups.value.map(({ name, participantIds }) => ({ name, participantIds })),
     )
     await load()
     groupsMessage.value = 'Groups saved.'
@@ -104,14 +96,13 @@ async function persistGroups() {
         <div>
           <h2 id="groups-heading">Matching groups</h2>
           <p class="muted">
-            Optional elf magic: keep households or teammates from drawing each other.
+            Add households or teams here. People in the same group won’t get paired when names are drawn.
           </p>
         </div>
         <p v-if="groupsMessage" class="alert alert--success" role="status">{{ groupsMessage }}</p>
         <p v-if="groupsError" class="alert alert--error" role="alert">{{ groupsError }}</p>
         <MatchGroupsEditor
           v-model="matchGroups"
-          v-model:prevent-within-group-matches="preventWithinGroupMatches"
           v-model:allow-double-gifts="allowDoubleGifts"
           :participants="exchange.participants"
           :busy="groupsBusy"

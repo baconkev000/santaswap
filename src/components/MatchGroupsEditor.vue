@@ -11,7 +11,6 @@ const props = withDefaults(
   defineProps<{
     participants: Array<{ id: string; name: string }>
     modelValue: MatchGroupDraft[]
-    preventWithinGroupMatches: boolean
     allowDoubleGifts: boolean
     busy?: boolean
     showSaveButton?: boolean
@@ -21,7 +20,6 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   'update:modelValue': [MatchGroupDraft[]]
-  'update:preventWithinGroupMatches': [boolean]
   'update:allowDoubleGifts': [boolean]
   save: []
 }>()
@@ -120,119 +118,104 @@ function removeGroup(id: string) {
 
 <template>
   <div class="stack">
-    <label class="check-row">
+    <p class="muted" style="margin: 0">
+      People in the same group will <strong>never</strong> be assigned to each other.
+    </p>
+
+    <label v-if="modelValue.length" class="check-row">
       <input
         type="checkbox"
-        :checked="preventWithinGroupMatches"
+        :checked="allowDoubleGifts"
         :disabled="busy"
-        @change="
-          emit('update:preventWithinGroupMatches', ($event.target as HTMLInputElement).checked)
-        "
+        @change="emit('update:allowDoubleGifts', ($event.target as HTMLInputElement).checked)"
       />
       <span>
-        <strong>Don't match people within the same group</strong>
+        <strong>Allow double gifts if needed</strong>
         <span class="muted check-row__hint">
-          The elves will only match people outside their group — perfect for households or teams.
+          If a perfect one-to-one draw isn’t possible, some people may give or receive two gifts so
+          everyone can still play.
         </span>
       </span>
     </label>
 
-    <template v-if="preventWithinGroupMatches">
-      <label class="check-row">
-        <input
-          type="checkbox"
-          :checked="allowDoubleGifts"
-          :disabled="busy"
-          @change="emit('update:allowDoubleGifts', ($event.target as HTMLInputElement).checked)"
-        />
-        <span>
-          <strong>Allow double gifts if needed</strong>
-          <span class="muted check-row__hint">
-            If a perfect one-to-one draw isn't possible, some people may give or receive two gifts
-            so everyone can still play.
-          </span>
-        </span>
-      </label>
-
-      <div v-if="modelValue.length" class="match-group-list">
-        <article v-for="group in modelValue" :key="group.id" class="match-group-card">
-          <div>
-            <h3>{{ group.name }}</h3>
-            <p class="muted">
-              {{ group.participantIds.map(participantName).join(', ') }}
-            </p>
-          </div>
-          <div class="row">
-            <button class="btn btn--ghost btn--small" type="button" :disabled="busy" @click="openEdit(group)">
-              Edit
-            </button>
-            <button class="btn btn--danger btn--small" type="button" :disabled="busy" @click="removeGroup(group.id)">
-              Remove
-            </button>
-          </div>
-        </article>
-      </div>
-      <p v-else class="muted">No groups yet. Add one so the elves know who shouldn’t match.</p>
-
-      <p v-if="unassigned.length" class="muted">
-        Not in a group: {{ unassigned.map((p) => p.name).join(', ') }}. Ungrouped folks can match
-        with anyone on the nice list.
-      </p>
-
-      <div class="row">
-        <button
-          class="btn btn--secondary btn--small"
-          type="button"
-          :disabled="busy || !participants.length"
-          @click="openCreate"
-        >
-          + Add group
-        </button>
-        <button
-          v-if="showSaveButton"
-          class="btn btn--small"
-          type="button"
-          :disabled="busy"
-          @click="emit('save')"
-        >
-          Save groups
-        </button>
-      </div>
-
-      <div v-if="editorOpen" class="match-group-editor stack">
-        <h3>{{ editingId ? 'Edit group' : 'Add group' }}</h3>
-        <p v-if="formError" class="alert alert--error" role="alert">{{ formError }}</p>
-        <div class="field">
-          <label for="match-group-name">Group name</label>
-          <input
-            id="match-group-name"
-            v-model="draftName"
-            class="input"
-            type="text"
-            maxlength="80"
-            placeholder="Smith household"
-          />
+    <div v-if="modelValue.length" class="match-group-list">
+      <article v-for="group in modelValue" :key="group.id" class="match-group-card">
+        <div>
+          <h3>{{ group.name }}</h3>
+          <p class="muted">
+            {{ group.participantIds.map(participantName).join(', ') }}
+          </p>
         </div>
-        <fieldset class="field">
-          <legend>People in this group</legend>
-          <label
-            v-for="participant in participants"
-            :key="participant.id"
-            class="check-row check-row--compact"
-          >
-            <input
-              type="checkbox"
-              :checked="selectedIds.includes(participant.id)"
-              @change="toggleParticipant(participant.id)"
-            />
-            <span>{{ participant.name }}</span>
-          </label>
-        </fieldset>
         <div class="row">
-          <button class="btn btn--small" type="button" @click="saveGroup">Save group</button>
-          <button class="btn btn--ghost btn--small" type="button" @click="cancelEditor">Cancel</button>
+          <button class="btn btn--ghost btn--small" type="button" :disabled="busy" @click="openEdit(group)">
+            Edit
+          </button>
+          <button class="btn btn--danger btn--small" type="button" :disabled="busy" @click="removeGroup(group.id)">
+            Remove
+          </button>
         </div>
+      </article>
+    </div>
+    <p v-else class="muted">No groups yet. Add one so the elves know who shouldn’t match.</p>
+
+    <p v-if="unassigned.length && modelValue.length" class="muted">
+      Not in a group: {{ unassigned.map((p) => p.name).join(', ') }}. Ungrouped folks can match with
+      anyone on the nice list.
+    </p>
+
+    <div class="row">
+      <button
+        class="btn btn--secondary btn--small"
+        type="button"
+        :disabled="busy || !participants.length"
+        @click="openCreate"
+      >
+        + Add group
+      </button>
+      <button
+        v-if="showSaveButton"
+        class="btn btn--small"
+        type="button"
+        :disabled="busy"
+        @click="emit('save')"
+      >
+        Save groups
+      </button>
+    </div>
+
+    <div v-if="editorOpen" class="match-group-editor stack">
+      <h3>{{ editingId ? 'Edit group' : 'Add group' }}</h3>
+      <p v-if="formError" class="alert alert--error" role="alert">{{ formError }}</p>
+      <div class="field">
+        <label for="match-group-name">Group name</label>
+        <input
+          id="match-group-name"
+          v-model="draftName"
+          class="input"
+          type="text"
+          maxlength="80"
+          placeholder="Smith household"
+        />
       </div>
-    </template>
+      <fieldset class="field">
+        <legend>People in this group</legend>
+        <label
+          v-for="participant in participants"
+          :key="participant.id"
+          class="check-row check-row--compact"
+        >
+          <input
+            type="checkbox"
+            :checked="selectedIds.includes(participant.id)"
+            @change="toggleParticipant(participant.id)"
+          />
+          <span>{{ participant.name }}</span>
+        </label>
+      </fieldset>
+      <div class="row">
+        <button class="btn btn--small" type="button" @click="saveGroup">Save group</button>
+        <button class="btn btn--ghost btn--small" type="button" @click="cancelEditor">Cancel</button>
+      </div>
+    </div>
   </div>
 </template>

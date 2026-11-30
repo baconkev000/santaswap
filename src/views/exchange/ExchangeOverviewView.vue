@@ -111,8 +111,8 @@ watch(
         <ul class="meta-list">
           <li>Date: {{ exchange.exchangeDate || 'No date set' }}</li>
           <li>Budget: {{ budget ?? 'No budget set' }}</li>
-          <li v-if="exchange.preventWithinGroupMatches">
-            Groups: people aren't matched within the same group
+          <li v-if="exchange.matchGroups.length">
+            Groups: people aren’t matched within the same group
             <template v-if="exchange.allowDoubleGifts"> (double gifts allowed)</template>
           </li>
         </ul>
@@ -130,7 +130,7 @@ watch(
       </section>
 
       <section
-        v-if="exchange.preventWithinGroupMatches && exchange.matchGroups.length"
+        v-if="exchange.matchGroups.length"
         class="card stack"
         aria-labelledby="overview-groups"
       >

@@ -26,10 +26,6 @@ async function handleDraw() {
   ) {
     return
   }
-  if (exchange.value.preventWithinGroupMatches && exchange.value.matchGroups.length === 0) {
-    drawError.value = 'Add at least one group before drawing, or turn off the group matching rule.'
-    return
-  }
   drawing.value = true
   try {
     const result = await drawExchange(exchangeId.value)

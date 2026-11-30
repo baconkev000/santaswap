@@ -269,8 +269,12 @@ export function generateAssignments(
   }
 
   const ids = [...participantIds];
+  // If any group has 2+ people, always block within-group matches.
+  const enforceGroups =
+    preventSubgroupMatches ||
+    subgroups.some((subgroup) => subgroup.participantIds.length >= 2);
   const membership = buildMembership(subgroups);
-  const validRecipients = buildValidRecipients(ids, membership, preventSubgroupMatches);
+  const validRecipients = buildValidRecipients(ids, membership, enforceGroups);
 
   if (ids.some((id) => (validRecipients.get(id) ?? []).length === 0)) {
     return {
@@ -282,12 +286,12 @@ export function generateAssignments(
     };
   }
 
-  const perfectAttempts = preventSubgroupMatches ? 40 : 20;
+  const perfectAttempts = enforceGroups ? 40 : 20;
   for (let attempt = 0; attempt < perfectAttempts; attempt += 1) {
     const assignments = findPerfectAssignment(ids, validRecipients);
     if (
       assignments &&
-      validateAssignments(assignments, ids, subgroups, preventSubgroupMatches, "standard").ok
+      validateAssignments(assignments, ids, subgroups, enforceGroups, "standard").ok
     ) {
       return { ok: true, assignments, usedDoubleGifts: false, doubleRecipientCount: 0 };
     }
@@ -298,7 +302,7 @@ export function generateAssignments(
       const assignments = findDoubleGiftAssignment(ids, validRecipients);
       if (
         assignments &&
-        validateAssignments(assignments, ids, subgroups, preventSubgroupMatches, "double").ok
+        validateAssignments(assignments, ids, subgroups, enforceGroups, "double").ok
       ) {
         return {
           ok: true,
@@ -318,7 +322,7 @@ export function generateAssignments(
   return {
     ok: false,
     code: "impossible",
-    error: preventSubgroupMatches
+    error: enforceGroups
       ? "SantaSwap couldn't create a valid exchange with these subgroup rules."
       : "Could not generate a valid Secret Santa assignment.",
   };
